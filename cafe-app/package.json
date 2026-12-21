@@ -1,0 +1,11 @@
+{
+  "name": "cafe-gestion",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Gestión comercial, contable y logística para una empresa de café. Servidor local con SQLite.",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --no-warnings server/server.js --abrir",
+    "servidor": "node --no-warnings server/server.js"
+  }
+}
