@@ -1,0 +1,4 @@
+datos/
+*.db
+*.db-wal
+*.db-shm

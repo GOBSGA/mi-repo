@@ -1,5 +1,4 @@
-// Datos, persistencia y cálculos contables básicos.
-const KEY = 'cafeapp_v1';
+// Datos y cálculos contables básicos.
 
 const CATEGORIAS_GASTO = ['Arriendo', 'Nómina', 'Publicidad', 'Empaques', 'Servicios públicos',
   'Internet y teléfono', 'Transporte', 'Mantenimiento', 'Impuestos', 'Comisiones bancarias', 'Otros'];
@@ -33,22 +32,73 @@ function nuevoDB() {
   };
 }
 
-let db;
-function cargar() {
-  try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) { db = null; }
-  if (!db || !db.version) db = nuevoDB();
+// Los datos viven en el servidor local (SQLite). La app mantiene una copia en
+// memoria para calcular rápido y envía al servidor solo lo que cambió.
+const COLECCIONES = ['cuentas', 'productos', 'clientes', 'mensajeros', 'compras', 'pedidos', 'gastos', 'ajustes', 'movimientos', 'pagosMensajero', 'arqueos'];
+let db, _snap = null, _bitacoraPend = [], _cola = Promise.resolve(), _errorSync = null;
+
+async function api(metodo, ruta, cuerpo) {
+  const r = await fetch(ruta, { method: metodo, headers: cuerpo ? { 'Content-Type': 'application/json' } : {}, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || `Error ${r.status}`);
+  return d;
+}
+function normalizar(d) {
   const base = nuevoDB();
-  for (const k of Object.keys(base)) if (db[k] === undefined) db[k] = base[k];
-  db.config = Object.assign(base.config, db.config);
+  for (const k of Object.keys(base)) if (d[k] === undefined) d[k] = base[k];
+  d.config = Object.assign(base.config, d.config);
+  d.config.bodega = Object.assign(base.config.bodega, d.config.bodega);
+  d.config.metodoCuenta = Object.assign(base.config.metodoCuenta, d.config.metodoCuenta);
+  return d;
+}
+function foto() {
+  const f = { config: JSON.stringify(db.config) };
+  for (const c of COLECCIONES) f[c] = new Map(db[c].map(o => [o.id, JSON.stringify(o)]));
+  return f;
+}
+async function cargar() {
+  const d = await api('GET', '/api/datos');
+  if (!d.cuentas.length && !d.productos.length && !d.pedidos.length) {
+    // Primera vez: crear la estructura inicial en la base de datos.
+    await api('POST', '/api/importar', { ...nuevoDB(), _motivo: 'inicio' });
+    return cargar();
+  }
+  db = normalizar(d); _snap = foto(); _memo.clear();
 }
 function guardar() {
   _memo.clear();
-  localStorage.setItem(KEY, JSON.stringify(db));
+  _cola = _cola.then(sincronizar);
+  return _cola;
 }
-// Bitácora: registra todo cambio importante (nadie borra sin dejar rastro).
+async function sincronizar() {
+  const ahora = foto(), ops = [];
+  for (const c of COLECCIONES) {
+    for (const [id, js] of ahora[c]) if (_snap[c].get(id) !== js) ops.push({ op: 'put', col: c, data: JSON.parse(js) });
+    for (const id of _snap[c].keys()) if (!ahora[c].has(id)) ops.push({ op: 'del', col: c, id });
+  }
+  const config = ahora.config !== _snap.config ? db.config : undefined;
+  const bitacora = _bitacoraPend.splice(0);
+  if (!ops.length && !config && !bitacora.length) return;
+  try {
+    await api('POST', '/api/cambios', { ops, config, bitacora });
+    _snap = ahora; _errorSync = null;
+  } catch (e) {
+    _errorSync = e.message;
+    // El servidor rechazó el cambio: volver al estado guardado para no mostrar datos que no existen.
+    try { await cargar(); } catch { }
+    if (typeof render === 'function') render();
+    alert('No se pudo guardar: ' + e.message);
+  }
+}
+async function reemplazarTodo(datos, motivo) {
+  await _cola;
+  await api('POST', '/api/importar', { ...datos, _motivo: motivo });
+  await cargar();
+}
+// Bitácora: registra cada acción importante. Se guarda en el servidor y no se puede editar.
 function log(accion, detalle) {
-  db.bitacora.push({ t: new Date().toISOString(), accion, detalle });
-  if (db.bitacora.length > 5000) db.bitacora.splice(0, db.bitacora.length - 5000);
+  const b = { t: new Date().toISOString(), accion, detalle };
+  db.bitacora.push(b); _bitacoraPend.push(b);
 }
 
 // ---------- utilidades ----------

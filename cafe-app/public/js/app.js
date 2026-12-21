@@ -1,24 +1,30 @@
 // Interfaz: navegación, pantallas y formularios.
 let vista = 'inicio';
-const sub = { analisis: 'pronostico', asesorArea: 'Todas', pedidosMes: '', pedidosEstado: '', pedidosBuscar: '', gastosMes: '', clientesEstado: '', anio: '' };
+const sub = { analisis: 'pronostico', asesorArea: 'Todas', pedidosMes: mesDe(hoy()), pedidosEstado: '', pedidosBuscar: '', gastosMes: '', clientesEstado: '', anio: '' };
 let planActual = null;
 
 const NAV = [
-  ['inicio', '🏠', 'Inicio'], ['asesor', '🧠', 'Asesor inteligente'], ['pedidos', '🧾', 'Pedidos'], ['despachos', '🛵', 'Despachos y rutas'],
-  ['inventario', '📦', 'Inventario'], ['compras', '🛒', 'Compras'], ['gastos', '💸', 'Gastos'], ['caja', '💰', 'Caja y bancos'],
-  ['clientes', '👥', 'Clientes'], ['analisis', '📈', 'Análisis y pronósticos'], ['contabilidad', '📊', 'Contabilidad'], ['config', '⚙️', 'Configuración'],
+  ['General', [['inicio', 'Resumen'], ['asesor', 'Alertas']]],
+  ['Operación', [['pedidos', 'Pedidos'], ['despachos', 'Despachos y rutas'], ['inventario', 'Inventario'], ['compras', 'Compras'], ['clientes', 'Clientes']]],
+  ['Finanzas', [['gastos', 'Gastos'], ['caja', 'Caja y bancos'], ['contabilidad', 'Contabilidad']]],
+  ['Análisis', [['analisis', 'Pronósticos y zonas']]],
+  ['Sistema', [['config', 'Configuración']]],
 ];
+const TITULOS = Object.fromEntries(NAV.flatMap(g => g[1]));
 
 function ir(v) { vista = v; render(); window.scrollTo(0, 0); }
 function render() {
   const recs = recomendaciones();
-  const urg = recs.filter(r => r.nivel === 'critico' || r.nivel === 'alerta').length;
-  document.getElementById('nav').innerHTML = `<div class="marca">☕ ${esc(db.config.empresa)}</div>` + NAV.map(([id, ic, n], i) =>
-    (i === 9 || i === 11 ? '<div class="sep"></div>' : '') + `<a class="${vista === id ? 'activo' : ''}" onclick="ir('${id}')"><span>${ic}</span>${n}${id === 'asesor' && urg ? `<span class="badge">${urg}</span>` : ''}</a>`).join('');
-  document.getElementById('demo').innerHTML = db.config.demo ? '<div class="demo-banda">Estás viendo DATOS DE DEMOSTRACIÓN. Bórralos en Configuración antes de empezar a registrar tu negocio.</div>' : '';
+  const crit = recs.filter(r => r.nivel === 'critico').length, aten = recs.filter(r => r.nivel === 'alerta').length;
+  document.getElementById('nav').innerHTML = `<div class="marca"><div class="empresa">${esc(db.config.empresa)}</div><div class="producto">Gestión comercial y contable</div></div>` +
+    NAV.map(([grupo, items]) => `<div class="grupo">${grupo}</div>` + items.map(([id, n]) => `<a class="${vista === id ? 'activo' : ''}" onclick="ir('${id}')">${n}${id === 'asesor' && (crit || aten) ? `<span class="badge ${crit ? 'crit' : ''}">${crit + aten}</span>` : ''}</a>`).join('')).join('') +
+    `<div class="pie-nav">${_errorSync ? '<span class="neg">Error al guardar</span>' : 'Guardado en base de datos local'}</div>`;
+  document.getElementById('demo').innerHTML = db.config.demo ? '<div class="demo-banda">Datos de demostración. Bórrelos en Configuración antes de registrar información real.</div>' : '';
   document.getElementById('main').innerHTML = (VISTAS[vista] || VISTAS.inicio)();
+  if (vista === 'config') verEstadoServidor();
   if (vista === 'pedidos') { const b = document.getElementById('buscar'); if (b && document.activeElement !== b && sub._foco) { b.focus(); b.setSelectionRange(b.value.length, b.value.length); sub._foco = false; } }
 }
+const encabezado = (titulo, subtitulo = '', acciones = '') => `<div class="encabezado"><div><h1>${titulo}</h1>${subtitulo ? `<p class="sub">${subtitulo}</p>` : ''}</div><div class="acciones">${acciones}</div></div>`;
 
 // ---------- helpers de UI ----------
 const val = id => document.getElementById(id)?.value ?? '';
@@ -48,68 +54,63 @@ function guardar_y_render() { guardar(); render(); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrarModal(); });
 
 function listaRecs(recs, max) {
-  if (!recs.length) return '<div class="vacio">Todo en orden. No hay alertas por ahora. ✅</div>';
-  return recs.slice(0, max || recs.length).map(r => `<div class="rec ${r.nivel}"><div class="ico">${NIVELES[r.nivel].icono}</div>
-    <div><div class="meta">${NIVELES[r.nivel].nombre} · ${esc(r.area)}</div><div class="t">${esc(r.titulo)}</div><div class="d">${esc(r.detalle)}</div></div>
-    <div>${r.ir ? `<button class="mini" onclick="ir('${r.ir}')">Ver →</button>` : ''}</div></div>`).join('');
+  if (!recs.length) return '<div class="vacio">Sin alertas.</div>';
+  return `<table class="alertas">${recs.slice(0, max || recs.length).map(r => `<tr class="${r.nivel}"><td class="niv"><span class="nivel ${r.nivel}">${NIVELES[r.nivel].nombre}</span></td><td class="area">${esc(r.area)}</td>
+    <td><div class="t">${esc(r.titulo)}</div><div class="d">${esc(r.detalle)}</div></td><td class="r">${r.ir ? `<button class="mini" onclick="ir('${r.ir}')">Abrir</button>` : ''}</td></tr>`).join('')}</table>`;
 }
 
 // ---------- pantallas ----------
 const VISTAS = {};
 
 VISTAS.inicio = () => {
-  const mk = mesDe(hoy()), r = resumenMes(mk), pr = pronostico(), s = salud();
+  const mk = mesDe(hoy()), r = resumenMes(mk), pr = pronostico();
   const recs = recomendaciones();
   const meses = mesesAtras(6); const sig = pr.ok ? pr.mesSiguiente.mk : null;
   const etq = meses.map(nombreMes).concat(sig ? [nombreMes(sig)] : []);
   const vals = meses.map(m => resumenMes(m).ventas).concat(sig ? [pr.mesSiguiente.proyectado] : []);
-  const color = s >= 80 ? 'var(--ok)' : s >= 55 ? '#d79a00' : 'var(--crit)';
   const cob = porCobrar();
   const pasos = [
-    [!!bodegaCoord(), 'Configura la ubicación de tu bodega', "ir('config')"],
-    [db.movimientos.some(m => m.tipo === 'aporte') || db.cuentas.some(c => +c.saldoInicial), 'Registra con cuánto dinero empiezas (aporte de capital)', "formMov('aporte')"],
-    [db.productos.every(p => p.activo === false || costoProm(p.id) > 0), 'Registra tu primera compra al proveedor (para conocer tus costos)', 'formCompra()'],
-    [db.mensajeros.length > 0, 'Agrega a tus mensajeros', 'formMensajero()'],
-    [db.gastos.some(g => g.recurrente), 'Registra tus gastos fijos (arriendo, nómina…) y márcalos como fijos', 'formGasto()'],
-    [db.pedidos.length > 0, 'Crea tu primer pedido', 'formPedido()'],
+    [!!bodegaCoord(), 'Ubicación de la bodega', "ir('config')"],
+    [db.movimientos.some(m => m.tipo === 'aporte') || db.cuentas.some(c => +c.saldoInicial), 'Capital inicial', "formMov('aporte')"],
+    [db.productos.every(p => p.activo === false || costoProm(p.id) > 0), 'Primera compra al proveedor', 'formCompra()'],
+    [db.mensajeros.length > 0, 'Mensajeros', 'formMensajero()'],
+    [db.gastos.some(g => g.recurrente), 'Gastos fijos del mes', 'formGasto()'],
+    [db.pedidos.length > 0, 'Primer pedido', 'formPedido()'],
   ];
   const faltan = pasos.filter(p => !p[0]).length;
-  return `<h1>Hola 👋</h1><p class="sub">Resumen de ${nombreMes(mk)} · hoy ${fechaCorta(hoy())}</p>
-  ${faltan && !db.config.demo ? `<div class="card"><h2>Primeros pasos (${pasos.length - faltan}/${pasos.length})</h2>${pasos.map(([ok, t, fn]) => `<div style="padding:4px 0">${ok ? '✅' : '⬜'} ${ok ? `<span class="muted">${t}</span>` : `<a href="#" onclick="${fn};return false">${t}</a>`}</div>`).join('')}</div>` : ''}
+  const cuenta = n => recs.filter(x => x.nivel === n).length;
+  return encabezado('Resumen', `${nombreMes(mk)} · corte al ${fechaCorta(hoy())}`, `<button class="prim" onclick="formPedido()">Nuevo pedido</button><button onclick="formCompra()">Compra</button><button onclick="formGasto()">Gasto</button>`) + `
+  ${faltan && !db.config.demo ? `<div class="card"><h2>Configuración inicial · ${pasos.length - faltan} de ${pasos.length}</h2><table class="pasos">${pasos.map(([ok, t, fn]) => `<tr><td style="width:90px">${ok ? '<span class="chip ok">Listo</span>' : '<span class="chip">Pendiente</span>'}</td><td>${t}</td><td class="r">${ok ? '' : `<button class="mini" onclick="${fn}">Registrar</button>`}</td></tr>`).join('')}</table></div>` : ''}
   <div class="kpis">
-    ${kpi('Ventas del mes', fmt(r.ventas), pr.ok ? `Proyección al cierre: ${fmt(pr.mesActual.proyectado)}` : `${r.pedidos} pedidos`)}
-    ${kpi('Utilidad del mes', fmt(r.neta), 'Margen neto ' + pct(r.margenNeto), r.neta < 0 ? 'neg' : '')}
-    ${kpi('Pedidos / bolsas', `${r.pedidos} / ${fmtN(r.unidades)}`, 'Ticket promedio ' + fmt(r.pedidos ? r.ventas / r.pedidos : 0))}
-    ${kpi('Dinero disponible', fmt(saldoTotal()), db.cuentas.map(c => `${c.nombre.split(' ')[0]} ${corto(saldoCuenta(c.id))}`).join(' · '), saldoTotal() < 0 ? 'neg' : '')}
-    ${kpi('Por cobrar', fmt(sum(cob, pTotal)), cob.length + ' pedido(s) sin pagar')}
-    ${kpi('Inventario', fmt(valorInventario()), db.productos.filter(p => p.activo !== false).map(p => `${p.presentacion}: ${fmtN(stock(p.id))}`).join(' · '))}
+    ${kpi('Ventas del mes', fmt(r.ventas), pr.ok ? `Proyección al cierre ${fmt(pr.mesActual.proyectado)}` : `${r.pedidos} pedidos`)}
+    ${kpi('Utilidad neta del mes', fmt(r.neta), 'Margen ' + pct(r.margenNeto), r.neta < 0 ? 'neg' : '')}
+    ${kpi('Pedidos / unidades', `${r.pedidos} / ${fmtN(r.unidades)}`, 'Ticket promedio ' + fmt(r.pedidos ? r.ventas / r.pedidos : 0))}
+    ${kpi('Disponible', fmt(saldoTotal()), db.cuentas.map(c => `${c.nombre.split(' ')[0]} ${corto(saldoCuenta(c.id))}`).join(' · '), saldoTotal() < 0 ? 'neg' : '')}
+    ${kpi('Cuentas por cobrar', fmt(sum(cob, pTotal)), cob.length + ' pedido(s)')}
+    ${kpi('Inventario a costo', fmt(valorInventario()), db.productos.filter(p => p.activo !== false).map(p => `${p.presentacion}: ${fmtN(stock(p.id))} und`).join(' · '))}
   </div>
-  <div class="grid2">
-    <div class="card"><div class="salud"><div class="aro" style="border:7px solid ${color};color:${color}">${s}</div>
-      <div><h2 style="margin:0">Salud del negocio</h2><div class="muted">${recs.filter(x => x.nivel === 'critico').length} críticas · ${recs.filter(x => x.nivel === 'alerta').length} de atención · ${recs.filter(x => x.nivel === 'oportunidad').length} oportunidades</div>
-      <div style="margin-top:8px"><button onclick="ir('asesor')">Ver todo lo que detecta el asesor →</button></div></div></div>
-      <h3>Lo más importante ahora</h3>${listaRecs(recs, 5)}</div>
-    <div class="card"><h2>Ventas por mes</h2>${gBarras({ etiquetas: etq, series: [{ nombre: 'Ventas', color: SERIE[0], valores: vals, proyectado: vals.map((_, i) => sig && i === vals.length - 1) }] })}
-      <div class="barra" style="margin-top:12px"><button class="prim" onclick="formPedido()">+ Nuevo pedido</button><button onclick="formCompra()">+ Compra</button><button onclick="formGasto()">+ Gasto</button><button onclick="ir('despachos')">🛵 Planear entregas</button></div></div>
+  <div class="grid-resumen">
+    <div class="card"><div class="card-tit"><h2>Alertas prioritarias</h2><span class="muted">${cuenta('critico')} críticas · ${cuenta('alerta')} de atención · ${cuenta('oportunidad')} oportunidades</span><button class="mini" onclick="ir('asesor')">Ver todas</button></div>${listaRecs(recs, 6)}</div>
+    <div class="card"><h2>Ventas por mes</h2>${gBarras({ etiquetas: etq, series: [{ nombre: 'Ventas', color: SERIE[0], valores: vals, proyectado: vals.map((_, i) => sig && i === vals.length - 1) }] })}</div>
   </div>`;
 };
 
 VISTAS.asesor = () => {
   const recs = recomendaciones(); const areas = ['Todas', ...new Set(recs.map(r => r.area))];
   const f = sub.asesorArea === 'Todas' ? recs : recs.filter(r => r.area === sub.asesorArea);
-  return `<h1>🧠 Asesor inteligente</h1><p class="sub">Revisa automáticamente ventas, gastos, caja, inventario, zonas, clientes y entregas cada vez que registras algo, y te dice qué hacer.</p>
-  <div class="barra">${areas.map(a => `<button class="${a === sub.asesorArea ? 'prim' : ''}" onclick="sub.asesorArea='${a}';render()">${a}${a !== 'Todas' ? ` (${recs.filter(r => r.area === a).length})` : ''}</button>`).join('')}</div>
-  ${listaRecs(f)}
-  <details class="card"><summary><b>¿Cómo llega a estas conclusiones?</b></summary>
-  <ul>
-    <li><b>Pronóstico de ventas:</b> suavizamiento exponencial de Holt (nivel + tendencia) sobre ventas semanales, ajustado por un factor de cada día de la semana. Da un valor probable y un rango del 80%. Con menos de 4 semanas de datos la confianza es baja.</li>
-    <li><b>Inventario:</b> venta diaria promedio (ajustada por la tendencia), tiempo de entrega del proveedor y stock de seguridad estadístico (1,65 × desviación × √días de entrega) → punto de pedido y cantidad sugerida.</li>
-    <li><b>Fugas de dinero:</b> márgenes por debajo del mínimo, domicilios que pagas de tu bolsillo, cartera vencida, faltantes de caja (arqueos) y de inventario, gastos anómalos (más de 2 desviaciones sobre su promedio), gastos duplicados, descuentos excesivos, cancelaciones, registros borrados y retorno de la publicidad.</li>
-    <li><b>Zonas:</b> ventas, ganancia por pedido (margen + domicilio − costo de envío) y crecimiento de los últimos 30 días contra los 30 anteriores.</li>
-    <li><b>Clientes:</b> intervalo típico entre compras de cada cliente → cuándo le toca volver a comprar y quién está en riesgo de perderse.</li>
-    <li><b>Caja:</b> simula 60 días con las ventas pronosticadas, el costo de la mercancía, los domicilios y los gastos fijos para avisarte antes de quedarte sin dinero.</li>
-    <li><b>Rutas:</b> reparte los pedidos por sectores, ordena las paradas (vecino más cercano + mejora 2-opt) y prueba horas de salida con un modelo de velocidad por hora de Bogotá que se recalibra con los tiempos reales de tus mensajeros.</li>
-  </ul></details>`;
+  return encabezado('Alertas', 'Se recalculan con cada registro: fugas de dinero, caja, inventario, zonas, clientes y entregas.') + `
+  <div class="filtros">${areas.map(a => `<button class="${a === sub.asesorArea ? 'sel' : ''}" onclick="sub.asesorArea='${a}';render()">${a}${a !== 'Todas' ? ` <span class="muted">${recs.filter(r => r.area === a).length}</span>` : ''}</button>`).join('')}</div>
+  <div class="card">${listaRecs(f)}</div>
+  <details class="card"><summary>Metodología</summary>
+  <table class="kv">
+    <tr><td>Pronóstico de ventas</td><td>Suavizamiento exponencial de Holt (nivel y tendencia) sobre ventas semanales, con factor por día de la semana. Intervalo del 80%. Con menos de 4 semanas de datos la confianza es baja.</td></tr>
+    <tr><td>Inventario</td><td>Venta diaria promedio ajustada por tendencia. Stock de seguridad = 1,65 × desviación diaria × √(días de entrega del proveedor). De ahí salen el punto de pedido y la cantidad sugerida.</td></tr>
+    <tr><td>Fugas de dinero</td><td>Margen bajo el mínimo, domicilios subsidiados, cartera vencida, diferencias en arqueos, faltantes de inventario, gastos sobre su promedio + 2 desviaciones, gastos duplicados, descuentos, cancelaciones, registros eliminados y retorno de la publicidad.</td></tr>
+    <tr><td>Zonas</td><td>Ventas, ganancia por pedido (margen + domicilio − envío) y variación de los últimos 30 días frente a los 30 anteriores.</td></tr>
+    <tr><td>Clientes</td><td>Intervalo mediano entre compras de cada cliente: fecha esperada de la próxima compra y riesgo de abandono.</td></tr>
+    <tr><td>Caja</td><td>Simulación de 60 días con ventas pronosticadas, costo de mercancía, domicilios y gastos fijos.</td></tr>
+    <tr><td>Rutas</td><td>Reparto por sectores mejorado con movimientos e intercambios entre mensajeros; orden por vecino más cercano + 2-opt; hora de salida con perfil de velocidad por hora de Bogotá, recalibrado con tiempos reales.</td></tr>
+  </table></details>`;
 };
 
 // ---------- Pedidos ----------
@@ -119,8 +120,8 @@ VISTAS.pedidos = () => {
   if (sub.pedidosEstado === 'porcobrar') ps = ps.filter(p => !p.pagado && p.estado !== 'cancelado'); else if (sub.pedidosEstado) ps = ps.filter(p => p.estado === sub.pedidosEstado);
   const q = sub.pedidosBuscar.toLowerCase(); if (q) ps = ps.filter(p => (`#${p.num} ${cliente(p.clienteId)?.nombre} ${cliente(p.clienteId)?.telefono} ${ZONA[pZona(p)]?.nombre || ''}`).toLowerCase().includes(q));
   const meses = [...new Set(db.pedidos.map(p => mesDe(p.fecha)))].sort().reverse();
-  return `<h1>🧾 Pedidos</h1><p class="sub">Ventas por WhatsApp, Instagram y otros canales.</p>
-  <div class="barra"><button class="prim" onclick="formPedido()">+ Nuevo pedido</button><span class="esp"></span>
+  return encabezado('Pedidos', 'Ventas registradas por canal, estado de pago y entrega.') + `
+  <div class="barra"><button class="prim" onclick="formPedido()">Nuevo pedido</button><span class="esp"></span>
     <input id="buscar" placeholder="Buscar cliente, #, zona…" value="${esc(sub.pedidosBuscar)}" oninput="sub.pedidosBuscar=this.value;sub._foco=true;render()">
     <select onchange="sub.pedidosMes=this.value;render()">${opts([['', 'Todos los meses'], ...meses.map(m => [m, nombreMes(m)])], sub.pedidosMes)}</select>
     <select onchange="sub.pedidosEstado=this.value;render()">${opts([['', 'Todos los estados'], ...ESTADOS.map(e => [e, e]), ['porcobrar', 'Por cobrar']], sub.pedidosEstado)}</select></div>
@@ -130,7 +131,7 @@ VISTAS.pedidos = () => {
     <td class="r">${fmt(pTotal(p))}${+p.descuento ? `<div class="muted">desc. ${fmt(p.descuento)}</div>` : ''}</td>
     <td>${p.estado === 'cancelado' ? '' : p.pagado ? `<span class="chip ok">Pagado</span><div class="muted">${esc(p.metodo)}</div>` : `<button class="mini" onclick="marcarPagado('${p.id}')">Marcar pagado</button><div class="muted">${esc(p.metodo)}</div>`}</td>
     <td>${chipEstado(p.estado)}</td><td>${esc(mensajero(p.mensajeroId)?.nombre || '')}</td>
-    <td style="white-space:nowrap"><button class="mini" onclick="formPedido('${p.id}')">Editar</button> ${p.estado !== 'cancelado' ? `<button class="mini" onclick="cancelarPedido('${p.id}')">Cancelar</button>` : ''} <button class="mini peligro" onclick="eliminar('pedidos','${p.id}')">🗑</button></td></tr>`).join('')}</table>` : '<div class="vacio">No hay pedidos con estos filtros.</div>'}</div>`;
+    <td style="white-space:nowrap"><button class="mini" onclick="formPedido('${p.id}')">Editar</button> ${p.estado !== 'cancelado' ? `<button class="mini" onclick="cancelarPedido('${p.id}')">Cancelar</button>` : ''} <button class="mini peligro" onclick="eliminar('pedidos','${p.id}')">Eliminar</button></td></tr>`).join('')}</table>` : '<div class="vacio">No hay pedidos con estos filtros.</div>'}</div>`;
 };
 
 function marcarPagado(id) {
@@ -186,14 +187,14 @@ function totalesPedido() {
   const env = num('pEnv'), dom = num('pDom');
   const costo = sum(leerItems(), i => i.cant * costoProm(i.productoId));
   const gan = s - num('pDesc') - costo + dom - env;
-  document.getElementById('pTotal').innerHTML = `Total a cobrar: ${fmt(t)}<div class="muted" style="font-weight:400">Ganancia estimada del pedido: <b class="${gan < 0 ? 'neg' : ''}">${fmt(gan)}</b>${env > dom ? ` · ⚠️ el envío te cuesta ${fmt(env - dom)} más de lo que cobras` : ''}</div>`;
+  document.getElementById('pTotal').innerHTML = `Total a cobrar: ${fmt(t)}<div class="muted" style="font-weight:400">Ganancia estimada del pedido: <b class="${gan < 0 ? 'neg' : ''}">${fmt(gan)}</b>${env > dom ? ` · Atención: el envío cuesta ${fmt(env - dom)} más de lo que cobras` : ''}</div>`;
 }
 function zonaCliente() {
   const cid = val('pCli'); const nuevo = cid === '__nuevo';
   document.getElementById('nuevoCli').style.display = nuevo ? '' : 'none';
   const z = nuevo ? val('ncZona') : cliente(cid)?.zona;
   const c = cliente(cid);
-  document.getElementById('infoCli').innerHTML = c ? `${esc(c.direccion || 'Sin dirección')} · ${esc(ZONA[c.zona]?.nombre || 'sin zona')}${c.lat != null ? ' · 📍 ubicación exacta' : ''}` : '';
+  document.getElementById('infoCli').innerHTML = c ? `${esc(c.direccion || 'Sin dirección')} · ${esc(ZONA[c.zona]?.nombre || 'sin zona')}${c.lat != null ? ' · ubicación exacta' : ''}` : '';
   const sug = sugerenciaEnvio(z);
   document.getElementById('sugEnv').textContent = sug ? `Costo típico a esta zona: ${fmt(sug)}` : '';
 }
@@ -218,7 +219,7 @@ function formPedido(id) {
     <div><label>Entregar</label><select id="pFranja">${opts(Object.entries(FRANJAS), p?.franja)}</select></div>
   </div>
   <table class="items" id="items" style="margin-top:12px"><thead><tr><th>Producto</th><th>Cantidad</th><th>Precio c/u</th><th class="r">Subtotal</th><th></th></tr></thead><tbody>${(p ? p.items : [{}]).map(filaItem).join('')}</tbody></table>
-  <button class="mini" onclick="document.querySelector('#items tbody').insertAdjacentHTML('beforeend', filaItem());recalcular()">+ Agregar producto</button>
+  <button class="mini" onclick="document.querySelector('#items tbody').insertAdjacentHTML('beforeend', filaItem());recalcular()">Agregar producto</button>
   <div class="campos" style="margin-top:12px">
     <div><label>Descuento ($)</label><input type="number" id="pDesc" value="${p?.descuento || 0}" oninput="recalcular()"></div>
     <div><label>Domicilio cobrado al cliente</label><input type="number" id="pDom" value="${p?.domicilio ?? 0}" oninput="recalcular()"></div>
@@ -263,26 +264,26 @@ VISTAS.despachos = () => {
   const ruta = db.pedidos.filter(p => p.estado === 'en ruta').sort((a, b) => (a.rutaId || '').localeCompare(b.rutaId || '') || a.orden - b.orden);
   const bod = bodegaCoord(); const cal = calibracion();
   const d30 = sumarDias(hoy(), -29);
-  return `<h1>🛵 Despachos y rutas</h1><p class="sub">Calcula el mejor orden de entrega y la mejor hora para salir según el tráfico de Bogotá.</p>
+  return encabezado('Despachos y rutas', 'Asignación de mensajeros, orden de entrega y hora de salida recomendada.') + `
   ${!bod ? `<div class="aviso crit">Configura la ubicación de la bodega para calcular rutas. <button class="mini" onclick="ir('config')">Ir a Configuración</button></div>` : ''}
-  ${!db.mensajeros.length ? `<div class="aviso">Aún no tienes mensajeros registrados. <button class="mini" onclick="formMensajero()">+ Agregar mensajero</button></div>` : ''}
+  ${!db.mensajeros.length ? `<div class="aviso">Aún no tienes mensajeros registrados. <button class="mini" onclick="formMensajero()">Agregar mensajero</button></div>` : ''}
   <div class="card"><h2>1. Pedidos por despachar (${pend.length})</h2>
   ${pend.length ? `<table><tr><th><input type="checkbox" checked onchange="document.querySelectorAll('.selP').forEach(c=>c.checked=this.checked)"></th><th>#</th><th>Fecha</th><th>Cliente</th><th>Zona / dirección</th><th>Franja</th><th class="r">Cobrar</th><th>Ubicación</th></tr>
     ${pend.map(p => { const c = coordPedido(p); return `<tr><td><input type="checkbox" class="selP" value="${p.id}" checked></td><td>${p.num}</td><td>${fechaCorta(p.fecha)}</td><td>${esc(cliente(p.clienteId)?.nombre || '')}</td><td>${esc(ZONA[pZona(p)]?.nombre || '—')}<div class="muted">${esc(cliente(p.clienteId)?.direccion || '')}</div></td><td>${FRANJAS[p.franja || 'cualquiera']}</td><td class="r">${p.pagado ? '<span class="chip ok">Pagado</span>' : fmt(pTotal(p))}</td><td>${!c ? '<span class="chip crit">Sin zona</span>' : c.aprox ? '<span class="chip warn">Aprox. (zona)</span>' : '<span class="chip ok">Exacta</span>'}</td></tr>`; }).join('')}</table>
     <div class="barra" style="margin-top:12px"><label style="margin:0">Mensajeros que salen:</label>${db.mensajeros.map(m => `<label style="margin:0;color:var(--texto)"><input type="checkbox" class="selM" value="${m.id}" checked> ${esc(m.nombre)}</label>`).join(' ') || '<span class="muted">(1 mensajero genérico)</span>'}
-      <label style="margin:0 0 0 12px">Hora de salida:</label><select id="horaSal">${opts([['auto', '🧠 La mejor (automática)'], ...Array.from({ length: 19 }, (_, i) => { const m = 7 * 60 + i * 30; return [m, hhmm(m)]; })], 'auto')}</select>
+      <label style="margin:0 0 0 12px">Hora de salida:</label><select id="horaSal">${opts([['auto', 'Automática (recomendada)'], ...Array.from({ length: 19 }, (_, i) => { const m = 7 * 60 + i * 30; return [m, hhmm(m)]; })], 'auto')}</select>
       <button class="prim" onclick="calcularRutas()" ${bod ? '' : 'disabled'}>Calcular mejores rutas</button></div>
-    <div class="muted">Los pedidos con ubicación "aprox." usan el centro de su localidad. Pega la ubicación exacta del cliente (desde Google Maps) para rutas más precisas.</div>` : '<div class="vacio">No hay pedidos pendientes. 🎉</div>'}
+    <div class="muted">Los pedidos con ubicación "aprox." usan el centro de su localidad. Pega la ubicación exacta del cliente (desde Google Maps) para rutas más precisas.</div>` : '<div class="vacio">No hay pedidos pendientes.</div>'}
   </div>
   <div id="resRutas">${planActual ? htmlPlan(planActual) : ''}</div>
   <div class="card"><h2>2. En ruta (${ruta.length})</h2>${ruta.length ? `<table><tr><th>Mensajero</th><th>Orden</th><th>#</th><th>Cliente</th><th>Dirección</th><th class="r">Cobrar</th><th>Salió</th><th></th></tr>
     ${ruta.map(p => `<tr><td>${esc(mensajero(p.mensajeroId)?.nombre || '—')}</td><td>${(p.orden ?? 0) + 1}</td><td>${p.num}</td><td>${esc(cliente(p.clienteId)?.nombre || '')}</td><td>${esc(cliente(p.clienteId)?.direccion || '')} <span class="muted">${esc(ZONA[pZona(p)]?.nombre || '')}</span></td><td class="r">${p.pagado ? 'Pagado' : fmt(pTotal(p))}</td><td>${p.tSalida ? hhmm(new Date(p.tSalida).getHours() * 60 + new Date(p.tSalida).getMinutes()) : ''}</td>
-    <td style="white-space:nowrap"><button class="mini prim" onclick="entregado('${p.id}')">✓ Entregado</button> <button class="mini" onclick="devolver('${p.id}')">Devolver a pendientes</button></td></tr>`).join('')}</table>
+    <td style="white-space:nowrap"><button class="mini prim" onclick="entregado('${p.id}')">Entregado</button> <button class="mini" onclick="devolver('${p.id}')">Devolver a pendientes</button></td></tr>`).join('')}</table>
     <p class="muted">Marca cada entrega en el momento en que ocurre: el sistema aprende de esos tiempos para estimar mejor el tráfico.</p>` : '<div class="vacio">Nadie está en ruta.</div>'}</div>
   <div class="grid2">
   <div class="card"><h2>3. Liquidación de mensajeros</h2>${db.mensajeros.length ? `<table><tr><th>Mensajero</th><th class="r">Entregas sin pagar</th><th class="r">Le debes</th><th></th></tr>
     ${db.mensajeros.map(m => { const n = db.pedidos.filter(p => p.mensajeroId === m.id && p.estado === 'entregado' && !p.liquidado).length; const d = deudaMensajero(m.id); return `<tr><td>${esc(m.nombre)}</td><td class="r">${n}</td><td class="r">${fmt(d)}</td><td>${d > 0 ? `<button class="mini" onclick="liquidar('${m.id}')">Pagar</button>` : ''}</td></tr>`; }).join('')}</table>` : '<div class="vacio">Sin mensajeros</div>'}</div>
-  <div class="card"><h2>Mensajeros (últimos 30 días)</h2><div class="barra"><button class="mini" onclick="formMensajero()">+ Agregar</button></div>${db.mensajeros.length ? `<table><tr><th>Nombre</th><th class="r">Entregas</th><th class="r">Min. por entrega</th><th class="r">Costo prom.</th><th class="r">Cancelados</th><th></th></tr>
+  <div class="card"><h2>Mensajeros (últimos 30 días)</h2><div class="barra"><button class="mini" onclick="formMensajero()">Agregar</button></div>${db.mensajeros.length ? `<table><tr><th>Nombre</th><th class="r">Entregas</th><th class="r">Min. por entrega</th><th class="r">Costo prom.</th><th class="r">Cancelados</th><th></th></tr>
     ${db.mensajeros.map(m => { const ps = db.pedidos.filter(p => p.mensajeroId === m.id && p.fecha >= d30); const ent = ps.filter(p => p.estado === 'entregado'); const t = tiemposMensajero(ent); return `<tr><td>${esc(m.nombre)}<div class="muted">${esc(m.telefono || '')}</div></td><td class="r">${ent.length}</td><td class="r">${t ? fmtN(t, 0) : '—'}</td><td class="r">${fmt(media(ent.map(p => +p.costoEnvio || 0)))}</td><td class="r">${ps.filter(p => p.estado === 'cancelado').length}</td><td><button class="mini" onclick="formMensajero('${m.id}')">Editar</button></td></tr>`; }).join('')}</table>` : ''}
     <p class="muted">Modelo de tráfico: ${cal.muestras ? `calibrado con ${cal.muestras} tramos reales (tus entregas tardan ${pct(cal.global)} de lo que estima el modelo base).` : 'usando el perfil base de Bogotá; se ajustará solo a medida que marques entregas.'}</p></div></div>`;
 };
@@ -315,9 +316,9 @@ function htmlPlan(plan) {
     ${r.opciones.length > 1 ? `<div class="muted">Saliendo a la mejor hora ahorras ~${fmtN(r.ahorroVsPeor)} min frente a la peor. Otras buenas opciones: ${mejores.slice(1, 3).map(o => `${hhmm(o.inicio)} (${fmtN(o.sim.dur)} min)`).join(', ')}${pico ? `. Si sale a las ${hhmm(pico.inicio)} (hora pico) tardaría ~${fmtN(pico.sim.dur)} min.` : ''}</div>` : ''}
     ${r.sim.penal > 0 ? `<div class="aviso">Algunas entregas quedarían fuera de la franja pedida por el cliente.</div>` : ''}
     <ol class="paradas">${r.orden.map((s, i) => `<li><b>${esc(cliente(s.pedido.clienteId)?.nombre || '')}</b> – ${esc(cliente(s.pedido.clienteId)?.direccion || ZONA[pZona(s.pedido)]?.nombre || '')} · llega ~${hhmm(r.sim.etas[i])}${s.pedido.pagado ? '' : ` · <b>cobrar ${fmt(pTotal(s.pedido))}</b>`}${s.aprox ? ' <span class="chip warn">aprox.</span>' : ''}</li>`).join('')}</ol>
-    <div class="barra">${urlGoogleMaps(plan.origen, r.orden).map((u, i, a) => `<a class="btn mini" target="_blank" href="${u}">🗺 Google Maps${a.length > 1 ? ' (' + (i + 1) + '/' + a.length + ')' : ''} (tráfico en vivo)</a>`).join('')}
-    ${r.mensajeroId && mensajero(r.mensajeroId)?.telefono ? `<a class="btn mini" target="_blank" href="${waLink(mensajero(r.mensajeroId).telefono, mensajeRuta(r, plan))}">💬 Enviar ruta al mensajero</a>` : ''}
-    <button class="mini prim" onclick="despachar(${k})">🚀 Despachar ahora</button></div></div>`;
+    <div class="barra">${urlGoogleMaps(plan.origen, r.orden).map((u, i, a) => `<a class="btn mini" target="_blank" href="${u}">Google Maps${a.length > 1 ? ' (' + (i + 1) + '/' + a.length + ')' : ''} (tráfico en vivo)</a>`).join('')}
+    ${r.mensajeroId && mensajero(r.mensajeroId)?.telefono ? `<a class="btn mini" target="_blank" href="${waLink(mensajero(r.mensajeroId).telefono, mensajeRuta(r, plan))}">Enviar ruta al mensajero</a>` : ''}
+    <button class="mini prim" onclick="despachar(${k})">Despachar ahora</button></div></div>`;
   }).join('')}</div></div>
   <p class="muted">El tráfico se estima con el perfil de horas pico de Bogotá, ajustado con los tiempos reales de tus entregas. Para ver el tráfico de este momento, abre la ruta en Google Maps: las paradas ya van en el orden óptimo.</p></div>`;
 }
@@ -360,8 +361,8 @@ function formMensajero(id) {
 VISTAS.inventario = () => {
   const inv = analisisInventario();
   const cls = { 'agotado': 'crit', 'pedir ya': 'warn', 'ok': 'ok', 'exceso': 'opo' };
-  return `<h1>📦 Inventario</h1><p class="sub">Bodega Bogotá · valor del inventario a costo: <b>${fmt(valorInventario())}</b></p>
-  <div class="barra"><button class="prim" onclick="formCompra()">+ Registrar compra</button><button onclick="formAjuste()">Conteo físico / ajuste</button><button onclick="formProducto()">+ Nuevo producto</button></div>
+  return encabezado('Inventario', `Bodega Bogotá · valor a costo ${fmt(valorInventario())}`) + `
+  <div class="barra"><button class="prim" onclick="formCompra()">Registrar compra</button><button onclick="formAjuste()">Conteo físico / ajuste</button><button onclick="formProducto()">Nuevo producto</button></div>
   <div class="card tabla-scroll"><table><tr><th>Producto</th><th class="r">Stock</th><th class="r">Venta diaria</th><th class="r">Alcanza para</th><th>Se agota</th><th class="r">Pedir cuando queden</th><th class="r">Compra sugerida</th><th class="r">Costo prom.</th><th class="r">Precio</th><th class="r">Margen</th><th>Estado</th><th></th></tr>
   ${inv.map(i => `<tr><td>${esc(nombreProd(i.p))}</td><td class="r"><b>${fmtN(i.stock)}</b></td><td class="r">${fmtN(i.diaria, 1)}</td><td class="r">${isFinite(i.dias) ? fmtN(i.dias) + ' días' : '—'}</td><td>${i.agota ? fechaCorta(i.agota) : '—'}</td><td class="r">${fmtN(i.puntoPedido)}</td><td class="r">${i.sugerido ? `<b>${fmtN(i.sugerido)}</b>` : '—'}</td>
     <td class="r">${fmt(i.costo)}</td><td class="r">${fmt(i.p.precio)}</td><td class="r ${i.margen < db.config.margenMin / 100 ? 'neg' : ''}">${i.costo ? pct(i.margen) : '—'}</td><td><span class="chip ${cls[i.estado]}">${i.estado}</span></td>
@@ -384,7 +385,7 @@ function formAjuste() {
     texto: 'Guardar ajuste', guardar: () => {
       if (val('aC') === '') { alert('Escribe cuántas unidades contaste'); return false; }
       const pid = val('aP'), dif = num('aC') - stock(pid);
-      if (!dif) { toast('El conteo coincide con el sistema ✓'); return; }
+      if (!dif) { toast('El conteo coincide con el sistema'); return; }
       db.ajustes.push({ id: uid(), fecha: val('aF'), productoId: pid, cant: dif, motivo: val('aM'), nota: val('aN') });
       log('ajustó inventario', `${nombreProd(prod(pid))} ${dif > 0 ? '+' : ''}${dif} (${val('aM')})`);
     },
@@ -407,10 +408,10 @@ function formProducto(id) {
 VISTAS.compras = () => {
   const cs = db.compras.slice().sort((a, b) => b.fecha.localeCompare(a.fecha));
   const mk = mesDe(hoy());
-  return `<h1>🛒 Compras</h1><p class="sub">Café que compras a tu proveedor (tostado, molido y empacado). Se paga de contado.</p>
+  return encabezado('Compras', 'Compras de producto terminado al proveedor. Pago de contado.') + `
   <div class="kpis">${kpi('Compras del mes', fmt(sum(cs.filter(c => mesDe(c.fecha) === mk), totalCompra)))}${kpi('Proveedores', [...new Set(cs.map(c => c.proveedor))].length)}</div>
-  <div class="barra"><button class="prim" onclick="formCompra()">+ Registrar compra</button></div>
-  <div class="card tabla-scroll">${cs.length ? `<table><tr><th>Fecha</th><th>Proveedor</th><th>Productos</th><th class="r">Total</th><th>Pagado desde</th><th>Nota</th><th></th></tr>${cs.map(c => `<tr><td>${fechaCorta(c.fecha)}</td><td>${esc(c.proveedor)}</td><td>${c.items.map(i => `${i.cant} × ${esc(prod(i.productoId)?.presentacion || '?')} a ${fmt(i.costo)}`).join('<br>')}</td><td class="r">${fmt(totalCompra(c))}</td><td>${esc(porId(db.cuentas, c.cuentaId)?.nombre || '')}</td><td>${esc(c.nota || '')}</td><td><button class="mini peligro" onclick="eliminar('compras','${c.id}')">🗑</button></td></tr>`).join('')}</table>` : '<div class="vacio">Aún no hay compras registradas.</div>'}</div>`;
+  <div class="barra"><button class="prim" onclick="formCompra()">Registrar compra</button></div>
+  <div class="card tabla-scroll">${cs.length ? `<table><tr><th>Fecha</th><th>Proveedor</th><th>Productos</th><th class="r">Total</th><th>Pagado desde</th><th>Nota</th><th></th></tr>${cs.map(c => `<tr><td>${fechaCorta(c.fecha)}</td><td>${esc(c.proveedor)}</td><td>${c.items.map(i => `${i.cant} × ${esc(prod(i.productoId)?.presentacion || '?')} a ${fmt(i.costo)}`).join('<br>')}</td><td class="r">${fmt(totalCompra(c))}</td><td>${esc(porId(db.cuentas, c.cuentaId)?.nombre || '')}</td><td>${esc(c.nota || '')}</td><td><button class="mini peligro" onclick="eliminar('compras','${c.id}')">Eliminar</button></td></tr>`).join('')}</table>` : '<div class="vacio">Aún no hay compras registradas.</div>'}</div>`;
 };
 function formCompra() {
   modoItems = 'compra';
@@ -421,7 +422,7 @@ function formCompra() {
     <div><label>Fecha</label><input type="date" id="cF" value="${hoy()}"></div><div><label>Pagado desde</label><select id="cC">${cuentaOpts('banco')}</select></div></div>
     ${sugeridos.length ? '<div class="aviso info" style="margin-top:10px">Cantidades prellenadas con la compra sugerida por el sistema. Ajústalas si quieres.</div>' : ''}
     <table class="items" id="items" style="margin-top:12px"><thead><tr><th>Producto</th><th>Cantidad</th><th>Costo c/u</th><th class="r">Subtotal</th><th></th></tr></thead><tbody>${filas.map(f => filaItem({ productoId: f.productoId, cant: f.cant, precio: f.costo })).join('')}</tbody></table>
-    <button class="mini" onclick="document.querySelector('#items tbody').insertAdjacentHTML('beforeend', filaItem());recalcular()">+ Agregar producto</button>
+    <button class="mini" onclick="document.querySelector('#items tbody').insertAdjacentHTML('beforeend', filaItem());recalcular()">Agregar producto</button>
     <div class="campos" style="margin-top:10px"><div style="grid-column:1/-1"><label>Nota / factura</label><input id="cN"></div></div><div class="total-grande" id="cTotal"></div>`, {
     texto: 'Guardar compra',
     alAbrir: () => totalesCompra(),
@@ -446,9 +447,9 @@ VISTAS.gastos = () => {
   const gs = db.gastos.filter(g => mesDe(g.fecha) === mk).sort((a, b) => b.fecha.localeCompare(a.fecha));
   const meses = [...new Set([mesDe(hoy()), ...db.gastos.map(g => mesDe(g.fecha))])].sort().reverse();
   const r = resumenMes(mk); const cats = Object.entries(r.porCat).sort((a, b) => b[1] - a[1]);
-  return `<h1>💸 Gastos</h1><p class="sub">Arriendo, nómina, publicidad, empaques y todo lo que sale del negocio.</p>
-  <div class="barra"><button class="prim" onclick="formGasto()">+ Registrar gasto</button><span class="esp"></span><select onchange="sub.gastosMes=this.value;render()">${opts(meses.map(m => [m, nombreMes(m)]), mk)}</select></div>
-  <div class="grid2"><div class="card tabla-scroll"><h2>Gastos de ${nombreMes(mk)}: ${fmt(r.gastos)}</h2>${gs.length ? `<table><tr><th>Fecha</th><th>Categoría</th><th>Descripción</th><th class="r">Valor</th><th>Cuenta</th><th></th></tr>${gs.map(g => `<tr><td>${fechaCorta(g.fecha)}</td><td>${esc(g.categoria)}${g.recurrente ? ' <span class="chip">fijo</span>' : ''}</td><td>${esc(g.descripcion || '')}${g.canal ? ` <span class="muted">(${esc(g.canal)})</span>` : ''}</td><td class="r">${fmt(g.valor)}</td><td>${esc(porId(db.cuentas, g.cuentaId)?.nombre || '')}</td><td style="white-space:nowrap"><button class="mini" onclick="formGasto('${g.id}')">Editar</button> <button class="mini peligro" onclick="eliminar('gastos','${g.id}')">🗑</button></td></tr>`).join('')}</table>` : '<div class="vacio">Sin gastos este mes</div>'}</div>
+  return encabezado('Gastos', 'Gastos operativos por categoría.') + `
+  <div class="barra"><button class="prim" onclick="formGasto()">Registrar gasto</button><span class="esp"></span><select onchange="sub.gastosMes=this.value;render()">${opts(meses.map(m => [m, nombreMes(m)]), mk)}</select></div>
+  <div class="grid2"><div class="card tabla-scroll"><h2>Gastos de ${nombreMes(mk)}: ${fmt(r.gastos)}</h2>${gs.length ? `<table><tr><th>Fecha</th><th>Categoría</th><th>Descripción</th><th class="r">Valor</th><th>Cuenta</th><th></th></tr>${gs.map(g => `<tr><td>${fechaCorta(g.fecha)}</td><td>${esc(g.categoria)}${g.recurrente ? ' <span class="chip">fijo</span>' : ''}</td><td>${esc(g.descripcion || '')}${g.canal ? ` <span class="muted">(${esc(g.canal)})</span>` : ''}</td><td class="r">${fmt(g.valor)}</td><td>${esc(porId(db.cuentas, g.cuentaId)?.nombre || '')}</td><td style="white-space:nowrap"><button class="mini" onclick="formGasto('${g.id}')">Editar</button> <button class="mini peligro" onclick="eliminar('gastos','${g.id}')">Eliminar</button></td></tr>`).join('')}</table>` : '<div class="vacio">Sin gastos este mes</div>'}</div>
   <div class="card"><h2>Por categoría</h2>${cats.length ? gBarras({ etiquetas: cats.map(c => c[0].split(' ')[0]), series: [{ nombre: 'Gasto', color: SERIE[1], valores: cats.map(c => c[1]) }] }) + `<table style="margin-top:8px">${cats.map(([c, v]) => `<tr><td>${esc(c)}</td><td class="r">${fmt(v)}</td><td class="r muted">${pct(v / r.gastos)}</td></tr>`).join('')}</table>` : '<div class="vacio">—</div>'}</div></div>`;
 };
 function formGasto(id) {
@@ -470,9 +471,9 @@ function formGasto(id) {
 // ---------- Caja ----------
 VISTAS.caja = () => {
   const f = flujos().slice().reverse().slice(0, 150);
-  return `<h1>💰 Caja y bancos</h1><p class="sub">Dinero real en cada cuenta. Haz un arqueo (contar el efectivo) cada semana para detectar faltantes.</p>
+  return encabezado('Caja y bancos', 'Saldos por cuenta, movimientos y arqueos.') + `
   <div class="kpis">${db.cuentas.map(c => kpi(esc(c.nombre), fmt(saldoCuenta(c.id)), '', saldoCuenta(c.id) < 0 ? 'neg' : '')).join('')}${kpi('Total', fmt(saldoTotal()))}</div>
-  <div class="barra"><button class="prim" onclick="formArqueo()">🧮 Arqueo de caja</button><button onclick="formMov('aporte')">+ Aporte de capital</button><button onclick="formMov('retiro')">Retiro de socios</button><button onclick="formMov('transferencia')">Transferir entre cuentas</button></div>
+  <div class="barra"><button class="prim" onclick="formArqueo()">Arqueo de caja</button><button onclick="formMov('aporte')">Aporte de capital</button><button onclick="formMov('retiro')">Retiro de socios</button><button onclick="formMov('transferencia')">Transferir entre cuentas</button></div>
   <div class="grid2"><div class="card tabla-scroll"><h2>Movimientos recientes</h2>${f.length ? `<table><tr><th>Fecha</th><th>Tipo</th><th>Detalle</th><th>Cuenta</th><th class="r">Valor</th></tr>${f.map(x => `<tr><td>${fechaCorta(x.fecha)}</td><td>${x.tipo}</td><td>${esc(x.detalle)}</td><td>${esc(porId(db.cuentas, x.cuentaId)?.nombre || '')}</td><td class="r ${x.valor < 0 ? 'neg' : 'pos'}">${fmt(x.valor)}</td></tr>`).join('')}</table>` : '<div class="vacio">Sin movimientos</div>'}</div>
   <div class="card"><h2>Arqueos</h2>${db.arqueos.length ? `<table><tr><th>Fecha</th><th>Cuenta</th><th class="r">Sistema</th><th class="r">Contado</th><th class="r">Diferencia</th></tr>${db.arqueos.slice().reverse().map(a => `<tr><td>${fechaCorta(a.fecha)}</td><td>${esc(porId(db.cuentas, a.cuentaId)?.nombre || '')}</td><td class="r">${fmt(a.esperado)}</td><td class="r">${fmt(a.contado)}</td><td class="r ${a.diferencia < 0 ? 'neg' : a.diferencia > 0 ? 'pos' : ''}">${fmt(a.diferencia)}</td></tr>`).join('')}</table>` : '<div class="vacio">Aún no has hecho arqueos.</div>'}</div></div>`;
 };
@@ -486,7 +487,7 @@ function formArqueo() {
       db.arqueos.push({ id: uid(), fecha: hoy(), cuentaId: c, esperado: e, contado: v, diferencia: dif, nota: val('qN') });
       if (dif && chk('qA')) db.movimientos.push({ id: uid(), fecha: hoy(), tipo: 'ajuste', cuentaId: c, valor: dif, nota: 'Diferencia de arqueo' });
       log('arqueo', `${porId(db.cuentas, c).nombre}: sistema ${fmt(e)}, contado ${fmt(v)}, diferencia ${fmt(dif)}`);
-      setTimeout(() => alert(dif === 0 ? 'La caja cuadra perfectamente ✅' : dif < 0 ? `Faltan ${fmt(-dif)}. El asesor lo marcará como posible fuga.` : `Sobran ${fmt(dif)}. Puede ser una venta o pago sin registrar.`), 50);
+      setTimeout(() => alert(dif === 0 ? 'La caja cuadra.' : dif < 0 ? `Faltan ${fmt(-dif)}. Quedará registrado como alerta.` : `Sobran ${fmt(dif)}. Puede ser una venta o pago sin registrar.`), 50);
     },
   });
 }
@@ -506,11 +507,11 @@ VISTAS.clientes = () => {
   if (sub.clientesEstado) cl = cl.filter(x => x.estado === sub.clientesEstado);
   const cls = { 'le toca': 'opo', 'en riesgo': 'warn', 'perdido': 'crit', 'activo': 'ok', 'nuevo': '', 'sin compras': '' };
   const msg = x => x.estado === 'le toca' ? `¡Hola ${x.c.nombre.split(' ')[0]}! ☕ ¿Ya se te está acabando el café? Te lo llevamos hoy mismo. ¿Te mandamos lo mismo de siempre?` : x.estado === 'en riesgo' || x.estado === 'perdido' ? `¡Hola ${x.c.nombre.split(' ')[0]}! Te extrañamos ☕ Tenemos un detalle especial para tu próximo pedido. ¿Te lo enviamos?` : `¡Hola ${x.c.nombre.split(' ')[0]}! ☕`;
-  return `<h1>👥 Clientes</h1><p class="sub">El sistema aprende cada cuánto compra cada cliente y te avisa cuándo le toca volver a comprar.</p>
-  <div class="barra"><button class="prim" onclick="formCliente()">+ Nuevo cliente</button><span class="esp"></span><button class="${!sub.clientesEstado ? 'prim' : ''}" onclick="sub.clientesEstado='';render()">Todos</button>${estados.map(e => `<button class="${sub.clientesEstado === e ? 'prim' : ''}" onclick="sub.clientesEstado='${e}';render()">${e} (${conteo[e]})</button>`).join('')}</div>
+  return encabezado('Clientes', 'Frecuencia de compra, próxima compra estimada y riesgo de abandono.') + `
+  <div class="barra"><button class="prim" onclick="formCliente()">Nuevo cliente</button><span class="esp"></span><button class="${!sub.clientesEstado ? 'prim' : ''}" onclick="sub.clientesEstado='';render()">Todos</button>${estados.map(e => `<button class="${sub.clientesEstado === e ? 'prim' : ''}" onclick="sub.clientesEstado='${e}';render()">${e} (${conteo[e]})</button>`).join('')}</div>
   <div class="card tabla-scroll">${cl.length ? `<table><tr><th>Cliente</th><th>Zona</th><th class="r">Pedidos</th><th class="r">Total comprado</th><th>Última compra</th><th class="r">Compra cada</th><th>Próxima compra</th><th>Estado</th><th></th></tr>
-  ${cl.map(x => `<tr><td>${esc(x.c.nombre)}<div class="muted">${esc(x.c.telefono || '')}</div></td><td>${esc(ZONA[x.c.zona]?.nombre || '—')}${x.c.lat != null ? ' 📍' : ''}</td><td class="r">${x.pedidos}</td><td class="r">${fmt(x.total)}</td><td>${x.ultima ? `${fechaCorta(x.ultima)} <span class="muted">(hace ${x.desde} d)</span>` : '—'}</td><td class="r">${x.intervalo ? fmtN(x.intervalo) + ' días' : '—'}</td><td>${x.proxima ? fechaCorta(x.proxima) : '—'}</td><td><span class="chip ${cls[x.estado]}">${x.estado}</span></td>
-    <td style="white-space:nowrap">${x.c.telefono ? `<a class="btn mini" target="_blank" href="${waLink(x.c.telefono, msg(x))}">💬 WhatsApp</a>` : ''} <button class="mini" onclick="formCliente('${x.c.id}')">Editar</button></td></tr>`).join('')}</table>` : '<div class="vacio">Sin clientes</div>'}</div>`;
+  ${cl.map(x => `<tr><td>${esc(x.c.nombre)}<div class="muted">${esc(x.c.telefono || '')}</div></td><td>${esc(ZONA[x.c.zona]?.nombre || '—')}${x.c.lat != null ? ' <span class="muted">(exacta)</span>' : ''}</td><td class="r">${x.pedidos}</td><td class="r">${fmt(x.total)}</td><td>${x.ultima ? `${fechaCorta(x.ultima)} <span class="muted">(hace ${x.desde} d)</span>` : '—'}</td><td class="r">${x.intervalo ? fmtN(x.intervalo) + ' días' : '—'}</td><td>${x.proxima ? fechaCorta(x.proxima) : '—'}</td><td><span class="chip ${cls[x.estado]}">${x.estado}</span></td>
+    <td style="white-space:nowrap">${x.c.telefono ? `<a class="btn mini" target="_blank" href="${waLink(x.c.telefono, msg(x))}">WhatsApp</a>` : ''} <button class="mini" onclick="formCliente('${x.c.id}')">Editar</button></td></tr>`).join('')}</table>` : '<div class="vacio">Sin clientes</div>'}</div>`;
 };
 function formCliente(id) {
   const c = id ? cliente(id) : {};
@@ -530,12 +531,12 @@ function formCliente(id) {
 // ---------- Análisis ----------
 VISTAS.analisis = () => {
   const tabs = [['pronostico', 'Pronóstico de ventas'], ['zonas', 'Zonas'], ['tiempo', 'Días y horas'], ['caja', 'Caja proyectada']];
-  return `<h1>📈 Análisis y pronósticos</h1><p class="sub">Modelos que aprenden de tus datos. Entre más registres, más precisos son.</p>
+  return encabezado('Pronósticos y zonas', 'Pronóstico de ventas, análisis por zona, días y horas, y caja proyectada.') + `
   <div class="tabs">${tabs.map(([id, n]) => `<a class="${sub.analisis === id ? 'activo' : ''}" onclick="sub.analisis='${id}';render()">${n}</a>`).join('')}</div>` + ANALISIS[sub.analisis]();
 };
 const ANALISIS = {
   pronostico() {
-    const pr = pronostico(); if (!pr.ok) return '<div class="card vacio">Registra pedidos para ver el pronóstico.</div>';
+    const pr = pronostico(); if (!pr.ok) return `<div class="card vacio">El pronóstico necesita al menos 2 semanas de ventas y 10 pedidos (hay ${pr.pedidos || 0} pedidos en ${pr.n || 0} días).</div>`;
     const real = [], N = 12;
     for (let i = N - 1; i >= 0; i--) { const fin = sumarDias(hoy(), -7 * i), ini = sumarDias(fin, -6); if (fin < sumarDias(hoy(), -pr.n)) continue; real.push({ et: fechaCorta(ini), v: sum(activos().filter(p => p.fecha >= ini && p.fecha <= fin), pNeto) }); }
     const pron = []; for (let w = 0; w < 8; w++) { const sl = pr.diario.slice(w * 7, w * 7 + 7); pron.push({ et: fechaCorta(sl[0].f), v: sum(sl, x => x.v), lo: sum(sl, x => x.lo), hi: sum(sl, x => x.hi) }); }
@@ -568,7 +569,7 @@ const ANALISIS = {
   caja() {
     const pc = proyeccionCaja(60), pe = puntoEquilibrio();
     return `<div class="kpis">${kpi('Dinero hoy (menos lo que debes a mensajeros)', fmt(pc.inicial))}${kpi('Punto más bajo en 60 días', fmt(pc.minimo.v), fechaCorta(pc.minimo.f), pc.minimo.v < 0 ? 'neg' : '')}${kpi('Gastos fijos al mes', fmt(pc.gastoFijoMes), pc.recurrentes.length + ' gasto(s) marcados como fijos')}${kpi('Punto de equilibrio', isFinite(pe.unidades) ? fmtN(pe.unidades) + ' bolsas/mes' : '—', isFinite(pe.unidades) ? `≈ ${fmtN(pe.porDia, 1)} por día · ganas ${fmt(pe.contribucion)} por bolsa` : 'Faltan datos de costo')}</div>
-    ${pc.negativo ? `<div class="aviso crit">⛔ Con el ritmo actual, la caja se volvería negativa hacia el <b>${fechaCorta(pc.negativo)}</b>.</div>` : ''}
+    ${pc.negativo ? `<div class="aviso crit">Con el ritmo actual, la caja se volvería negativa hacia el <b>${fechaCorta(pc.negativo)}</b>.</div>` : ''}
     <div class="card"><h2>Caja proyectada (60 días)</h2>${gLinea(pc.serie.map(p => ({ et: fechaCorta(p.f), v: p.v })))}
     <p class="muted">Supone que las ventas siguen el pronóstico, que repones el café que vendes (costo ${pct(pc.ratioCosto)} de la venta), que cobras la cartera pendiente en 3 días y que pagas tus gastos fijos el mismo día de cada mes. Marca tus gastos fijos al registrarlos para que la proyección sea precisa.</p></div>`;
   },
@@ -586,8 +587,8 @@ VISTAS.contabilidad = () => {
   const activosCaja = saldoTotal(), invV = valorInventario(), cxc = sum(porCobrar(), pTotal), deudaM = sum(db.mensajeros, m => deudaMensajero(m.id));
   const aportes = sum(db.movimientos.filter(m => m.tipo === 'aporte'), m => +m.valor) + sum(db.cuentas, c => +c.saldoInicial || 0), retiros = sum(db.movimientos.filter(m => m.tipo === 'retiro'), m => +m.valor);
   const patrimonio = activosCaja + invV + cxc - deudaM;
-  return `<h1>📊 Contabilidad</h1><p class="sub">Estado de resultados y balance para el control interno. Tu contador puede usar el CSV para la contabilidad oficial.</p>
-  <div class="barra"><select onchange="sub.anio=this.value;render()">${opts(anios, a)}</select><button onclick="exportarCSV('resultados')">⬇ Estado de resultados (CSV)</button><button onclick="exportarCSV('pedidos')">⬇ Pedidos (CSV)</button><button onclick="exportarCSV('gastos')">⬇ Gastos (CSV)</button></div>
+  return encabezado('Contabilidad', 'Estado de resultados y balance para control interno. Exportable a CSV para el contador.') + `
+  <div class="barra"><select onchange="sub.anio=this.value;render()">${opts(anios, a)}</select><button onclick="exportarCSV('resultados')">Estado de resultados (CSV)</button><button onclick="exportarCSV('pedidos')">Pedidos (CSV)</button><button onclick="exportarCSV('gastos')">Gastos (CSV)</button></div>
   <div class="card tabla-scroll"><h2>Estado de resultados ${a}</h2><table><tr><th></th>${meses.map(m => `<th class="r">${nombreMes(m)}</th>`).join('')}<th class="r">Total</th></tr>
     ${fila('Ventas de café (después de descuentos)', r => r.ventas)}${fila('Ingresos por domicilios', r => r.domIng)}${fila('<b>Total ingresos</b>', r => r.ingresos)}
     ${fila('(−) Costo del café vendido', r => -r.costo)}${fila('<b>Utilidad bruta</b>', r => r.bruta + r.domIng)}${fila('Margen bruto del café', r => r.margenBruto, '', pct)}
@@ -612,24 +613,25 @@ function exportarCSV(que) {
 // ---------- Configuración ----------
 VISTAS.config = () => {
   const b = db.config.bodega;
-  return `<h1>⚙️ Configuración</h1><p class="sub">Datos de la empresa, bodega, parámetros de los modelos y copias de seguridad.</p>
-  <div class="grid2"><div class="card"><h2>Empresa y bodega</h2><div class="campos"><div style="grid-column:1/-1"><label>Nombre de la empresa</label><input id="cfE" value="${esc(db.config.empresa)}"></div>
+  return encabezado('Configuración', 'Empresa, bodega, parámetros de cálculo y respaldos.') + `
+  <div class="grid2"><div class="card"><h2>Empresa y bodega</h2><div class="campos"><div style="grid-column:1/-1"><label>Razón social / nombre comercial</label><input id="cfE" value="${esc(db.config.empresa)}"></div>
     <div><label>Localidad de la bodega</label><select id="cfZ">${zonaOpts(b.zona)}</select></div><div><label>Dirección</label><input id="cfD" value="${esc(b.direccion || '')}"></div>
-    <div style="grid-column:1/-1"><label>Ubicación exacta de la bodega (coordenadas de Google Maps)</label><input id="cfG" value="${b.lat != null ? b.lat + ', ' + b.lng : ''}" placeholder="4.6486, -74.0628"></div></div>
-    <h3>Parámetros de los modelos</h3><div class="campos">
-    <div><label>Margen mínimo aceptable (%)</label><input type="number" id="cfM" value="${db.config.margenMin}"></div><div><label>Días que tarda el proveedor</label><input type="number" id="cfL" value="${db.config.leadTime}"></div>
-    <div><label>Comprar para cubrir (días)</label><input type="number" id="cfC" value="${db.config.cobertura}"></div><div><label>Minutos por entrega (parqueo + entrega)</label><input type="number" id="cfP" value="${db.config.minutosParada}"></div>
-    <div><label>Vehículo de los mensajeros</label><select id="cfV">${opts([['1', 'Moto'], ['0.75', 'Carro'], ['0.6', 'Bicicleta']], String(db.config.factorVehiculo))}</select></div></div>
+    <div style="grid-column:1/-1"><label>Coordenadas de la bodega (Google Maps)</label><input id="cfG" value="${b.lat != null ? b.lat + ', ' + b.lng : ''}" placeholder="4.6486, -74.0628"></div></div>
+    <h3>Parámetros de cálculo</h3><div class="campos">
+    <div><label>Margen mínimo aceptable (%)</label><input type="number" id="cfM" value="${db.config.margenMin}"></div><div><label>Tiempo de entrega del proveedor (días)</label><input type="number" id="cfL" value="${db.config.leadTime}"></div>
+    <div><label>Cobertura de cada compra (días)</label><input type="number" id="cfC" value="${db.config.cobertura}"></div><div><label>Tiempo por entrega (min)</label><input type="number" id="cfP" value="${db.config.minutosParada}"></div>
+    <div><label>Vehículo de reparto</label><select id="cfV">${opts([['1', 'Moto'], ['0.75', 'Carro'], ['0.6', 'Bicicleta']], String(db.config.factorVehiculo))}</select></div></div>
     <div class="barra" style="margin-top:12px"><button class="prim" onclick="guardarConfig()">Guardar</button></div></div>
-  <div class="card"><h2>Cuentas de dinero</h2><table><tr><th>Cuenta</th><th class="r">Saldo inicial</th></tr>${db.cuentas.map(c => `<tr><td><input class="cuN" data-id="${c.id}" value="${esc(c.nombre)}"></td><td class="r"><input type="number" class="cuS" data-id="${c.id}" value="${c.saldoInicial || 0}" style="width:140px"></td></tr>`).join('')}</table>
-    <div class="barra" style="margin-top:8px"><button onclick="guardarCuentas()">Guardar cuentas</button><button onclick="db.cuentas.push({id:uid(),nombre:'Nueva cuenta',saldoInicial:0});guardar_y_render()">+ Cuenta</button></div>
-    <h3>Categorías de gasto</h3><textarea id="cfCat" rows="4" style="width:100%">${esc(db.config.categorias.join(', '))}</textarea><button onclick="db.config.categorias=val('cfCat').split(',').map(s=>s.trim()).filter(Boolean);guardar_y_render();toast('Categorías guardadas')">Guardar categorías</button></div></div>
-  <div class="grid2"><div class="card"><h2>Copia de seguridad</h2><p>Tus datos se guardan en este computador, dentro del navegador. <b>Descarga un respaldo cada semana</b> y guárdalo en iCloud o Google Drive.</p>
-    <p class="muted">Último respaldo: ${db.config.ultimoRespaldo ? new Date(db.config.ultimoRespaldo).toLocaleString('es-CO') : 'nunca'}</p>
-    <div class="barra"><button class="prim" onclick="respaldar()">⬇ Descargar respaldo</button><label class="btn" style="margin:0;color:var(--texto)">⬆ Restaurar respaldo<input type="file" accept=".json" style="display:none" onchange="restaurar(this.files[0])"></label></div>
-    <h3>Datos de demostración</h3><p class="muted">Para explorar el sistema con 5 meses de datos inventados. Reemplaza lo que tengas.</p>
+  <div class="card"><h2>Cuentas</h2><table><tr><th>Cuenta</th><th class="r">Saldo inicial</th></tr>${db.cuentas.map(c => `<tr><td><input class="cuN" data-id="${c.id}" value="${esc(c.nombre)}"></td><td class="r"><input type="number" class="cuS" data-id="${c.id}" value="${c.saldoInicial || 0}" style="width:140px"></td></tr>`).join('')}</table>
+    <div class="barra" style="margin-top:8px"><button onclick="guardarCuentas()">Guardar cuentas</button><button onclick="db.cuentas.push({id:uid(),nombre:'Nueva cuenta',saldoInicial:0});guardar_y_render()">Agregar cuenta</button></div>
+    <h3>Categorías de gasto</h3><textarea id="cfCat" rows="4" style="width:100%">${esc(db.config.categorias.join(', '))}</textarea><div class="barra" style="margin-top:6px"><button onclick="db.config.categorias=val('cfCat').split(',').map(s=>s.trim()).filter(Boolean);guardar_y_render();toast('Categorías guardadas')">Guardar categorías</button></div></div></div>
+  <div class="grid2"><div class="card"><h2>Base de datos y respaldos</h2><div id="estadoServidor" class="muted">Consultando…</div>
+    <p>Además del respaldo automático, guarde una copia fuera del computador (iCloud, Google Drive o memoria USB) al menos una vez al mes.</p>
+    <div class="barra"><button class="prim" onclick="respaldar('db')">Descargar base de datos (.db)</button><button onclick="respaldar('json')">Exportar (.json)</button><button onclick="api('POST','/api/abrir-carpeta')">Abrir carpeta de respaldos</button>
+    <label class="btn" style="margin:0">Restaurar desde .json<input type="file" accept=".json" style="display:none" onchange="restaurar(this.files[0])"></label></div>
+    <h3>Demostración</h3><p class="muted">Carga 5 meses de datos ficticios para conocer el sistema. Reemplaza los datos actuales (se respaldan antes).</p>
     <div class="barra"><button onclick="cargarDemo()">Cargar demostración</button><button class="peligro" onclick="borrarTodo()">Borrar todos los datos</button></div></div>
-  <div class="card"><h2>Bitácora (últimos 100 cambios)</h2><div style="max-height:360px;overflow:auto"><table>${db.bitacora.slice(-100).reverse().map(x => `<tr><td class="muted" style="white-space:nowrap">${new Date(x.t).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' })}</td><td>${esc(x.accion)}</td><td>${esc(x.detalle)}</td></tr>`).join('') || '<tr><td class="vacio">Sin registros</td></tr>'}</table></div></div></div>`;
+  <div class="card"><div class="card-tit"><h2>Bitácora</h2><button class="mini" onclick="verAuditoria()">Auditoría técnica</button></div><div style="max-height:360px;overflow:auto"><table>${db.bitacora.slice(-100).reverse().map(x => `<tr><td class="muted" style="white-space:nowrap">${new Date(x.t).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' })}</td><td>${esc(x.accion)}</td><td>${esc(x.detalle)}</td></tr>`).join('') || '<tr><td class="vacio">Sin registros</td></tr>'}</table></div></div></div>`;
 };
 function guardarConfig() {
   const g = parseCoords(val('cfG'));
@@ -643,14 +645,43 @@ function guardarCuentas() {
   document.querySelectorAll('.cuS').forEach(i => { const c = porId(db.cuentas, i.dataset.id); if (+c.saldoInicial !== +i.value) log('cambió saldo inicial', `${c.nombre}: ${fmt(c.saldoInicial)} → ${fmt(+i.value)}`); c.saldoInicial = +i.value || 0; });
   guardar_y_render(); toast('Cuentas guardadas');
 }
-function respaldar() { db.config.ultimoRespaldo = new Date().toISOString(); guardar(); descargar(`respaldo-cafe-${hoy()}.json`, JSON.stringify(db, null, 1), 'application/json'); render(); }
+function respaldar(formato) { db.config.ultimoRespaldo = new Date().toISOString(); guardar().then(() => { location.href = '/api/respaldo.' + formato; render(); }); }
 function restaurar(file) {
   if (!file) return; const r = new FileReader();
-  r.onload = () => { try { const d = JSON.parse(r.result); if (!d.version || !d.pedidos) throw 0; if (!confirm('Esto reemplaza todos los datos actuales por los del respaldo. ¿Continuar?')) return; localStorage.setItem(KEY, JSON.stringify(d)); cargar(); log('restauró respaldo', file.name); guardar_y_render(); toast('Respaldo restaurado'); } catch (e) { alert('El archivo no es un respaldo válido.'); } };
+  r.onload = async () => {
+    let d; try { d = JSON.parse(r.result); if (!d.version || !d.pedidos) throw 0; } catch (e) { alert('El archivo no es un respaldo válido (.json de esta app).'); return; }
+    if (!confirm('Esto reemplaza todos los datos actuales por los del respaldo. Antes se guarda una copia automática. ¿Continuar?')) return;
+    try { await reemplazarTodo(d, 'restaurar ' + file.name); planActual = null; render(); toast('Respaldo restaurado'); } catch (e) { alert('No se pudo restaurar: ' + e.message); }
+  };
   r.readAsText(file);
 }
-function borrarTodo() { if (!confirm('¿Borrar TODOS los datos? Descarga un respaldo antes si los necesitas.')) return; if (prompt('Escribe BORRAR para confirmar') !== 'BORRAR') return; db = nuevoDB(); log('borró todos los datos', ''); planActual = null; guardar_y_render(); }
-function cargarDemo() { if ((db.pedidos.length || db.compras.length) && !db.config.demo && !confirm('Tienes datos reales. La demostración los reemplaza. ¿Continuar? (descarga un respaldo antes)')) return; db = generarDemo(); planActual = null; guardar_y_render(); toast('Datos de demostración cargados'); }
+async function borrarTodo() {
+  if (!confirm('¿Borrar TODOS los datos? Antes se guarda una copia automática en la carpeta de respaldos.')) return;
+  if (prompt('Escribe BORRAR para confirmar') !== 'BORRAR') return;
+  await reemplazarTodo(nuevoDB(), 'borrar-todo'); planActual = null; render(); toast('Datos borrados');
+}
+async function cargarDemo() {
+  if ((db.pedidos.length || db.compras.length) && !db.config.demo && !confirm('Tienes datos reales. La demostración los reemplaza (antes se guarda una copia automática). ¿Continuar?')) return;
+  const d = generarDemo(); await reemplazarTodo(d, 'demo'); planActual = null; render(); toast('Datos de demostración cargados');
+}
+async function verEstadoServidor() {
+  const el = document.getElementById('estadoServidor'); if (!el) return;
+  try {
+    const e = await api('GET', '/api/estado');
+    el.innerHTML = `<table class="kv"><tr><td>Base de datos</td><td><code>${esc(e.archivo)}</code></td></tr>
+      <tr><td>Respaldos automáticos</td><td>Uno al día al abrir la app, se conservan 30 días</td></tr>
+      <tr><td>Último respaldo</td><td>${e.respaldos[0] ? new Date(e.respaldos[0].fecha).toLocaleString('es-CO') + ' · ' + esc(e.respaldos[0].nombre) : 'ninguno'}</td></tr></table>`;
+  } catch (err) { el.textContent = 'No se pudo consultar el servidor.'; }
+}
+async function verAuditoria() {
+  const cs = await api('GET', '/api/cambios');
+  const resumen = c => { try { const o = JSON.parse(c.despues || c.antes || '{}'); return o.num ? `#${o.num}` : o.nombre || o.categoria || o.proveedor || o.tipo || ''; } catch { return ''; } };
+  modal('Auditoría de cambios en la base de datos', `<p class="muted">Registro técnico de cada creación, modificación y eliminación, con el valor anterior. No se puede editar ni borrar desde la app.</p>
+    <div class="tabla-scroll" style="max-height:60vh;overflow:auto"><table><tr><th>Fecha</th><th>Operación</th><th>Colección</th><th>Registro</th></tr>${cs.map(c => `<tr><td class="muted" style="white-space:nowrap">${new Date(c.t).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'medium' })}</td><td>${esc(c.operacion)}</td><td>${esc(c.coleccion)}</td><td>${esc(resumen(c))}</td></tr>`).join('')}</table></div>`);
+}
 
 // ---------- arranque ----------
-cargar(); render();
+cargar().then(render).catch(e => {
+  document.getElementById('main').innerHTML = `<div class="card" style="max-width:640px"><h1>No hay conexión con el servidor</h1>
+  <p>La app necesita que el servidor local esté corriendo. Ciérrala y ábrela de nuevo con <b>Iniciar Café.command</b> (doble clic). Deja abierta la ventana de Terminal mientras la uses.</p><p class="muted">${esc(e.message)}</p></div>`;
+});

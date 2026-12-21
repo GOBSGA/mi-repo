@@ -9,6 +9,8 @@ function pronostico(horizonte = 62) {
     const ps = activos(); if (!ps.length) return { ok: false };
     const inicio = ps.reduce((m, p) => p.fecha < m ? p.fecha : m, hoy()), fin = hoy();
     const n = difDias(inicio, fin) + 1;
+    // Sin al menos 2 semanas y 10 pedidos no hay base para proyectar.
+    if (n < 14 || ps.length < 10) return { ok: false, insuficiente: true, n, pedidos: ps.length };
     const porDia = {}; for (const p of ps) if (p.fecha <= fin) porDia[p.fecha] = (porDia[p.fecha] || 0) + pNeto(p);
     const serie = []; for (let i = 0; i < n; i++) { const f = sumarDias(inicio, i); serie.push({ f, v: porDia[f] || 0, dow: parseF(f).getDay() }); }
     const prom = media(serie.map(s => s.v)) || 1;
@@ -181,7 +183,7 @@ function puntoEquilibrio() {
 }
 
 // ---------- Motor de recomendaciones ----------
-const NIVELES = { critico: { orden: 0, nombre: 'Crítico', icono: '⛔' }, alerta: { orden: 1, nombre: 'Atención', icono: '⚠️' }, oportunidad: { orden: 2, nombre: 'Oportunidad', icono: '💡' }, info: { orden: 3, nombre: 'Para saber', icono: 'ℹ️' } };
+const NIVELES = { critico: { orden: 0, nombre: 'Crítico', }, alerta: { orden: 1, nombre: 'Atención', }, oportunidad: { orden: 2, nombre: 'Oportunidad', }, info: { orden: 3, nombre: 'Informativo', } };
 
 function recomendaciones() {
   return memo('recs', () => {

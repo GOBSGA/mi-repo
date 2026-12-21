@@ -8,7 +8,7 @@ function escalaNice(max) {
   const paso = (r <= 1.5 ? 0.25 : r <= 3 ? 0.5 : r <= 6 ? 1 : 2) * e;
   return { max: Math.ceil(max / paso) * paso, paso };
 }
-const corto = v => Math.abs(v) >= 1e6 ? '$' + fmtN(v / 1e6, 1) + ' M' : Math.abs(v) >= 1e3 ? '$' + fmtN(v / 1e3, 0) + ' mil' : '$' + fmtN(v);
+const corto = v => { const s = v < 0 ? '-$' : '$', a = Math.abs(v); return a >= 1e6 ? s + fmtN(a / 1e6, 1) + ' M' : a >= 1e3 ? s + fmtN(a / 1e3, 0) + ' mil' : s + fmtN(a); };
 
 // Barras agrupadas. series: [{nombre, color, valores[], proyectado?: bool[]}]
 function gBarras({ etiquetas, series, alto = 220, formato = fmt, ejeY = corto }) {
